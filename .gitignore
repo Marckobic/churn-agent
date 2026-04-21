@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+.DS_Store
+*.xlsx
+.streamlit/secrets.toml
+generate_sample_data.py
