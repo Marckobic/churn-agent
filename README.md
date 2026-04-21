@@ -4,7 +4,7 @@
 
 An AI agent that identifies at-risk users from behavioral signals and generates personalized re-engagement strategies — before they cancel.
 
-**[🚀 Live Demo →](#)**
+**[🚀 Live Demo →](https://churn-agent-erurmaqxypgybzrgvpq4lb.streamlit.app/)**
 
 ---
 
