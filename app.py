@@ -10,7 +10,16 @@ import tempfile
 import pandas as pd
 import streamlit as st
 
-from churn_agent import score_dataframe, analyze_at_risk_users, build_excel, PROVIDERS
+from churn_agent import score_dataframe, analyze_at_risk_users, build_excel, PROVIDERS, AI_LIMIT
+
+
+def demo_key(provider: str) -> str:
+    """Key stored in Streamlit secrets, so visitors can try the demo without their own."""
+    name = "GROQ_API_KEY" if provider == "groq" else "OPENAI_API_KEY"
+    try:
+        return st.secrets.get(name, "")
+    except Exception:
+        return ""
 
 # ── PAGE CONFIG ────────────────────────────────────────────────────────────────
 
@@ -71,6 +80,9 @@ with st.sidebar:
     key_help = "Free at console.groq.com" if provider == "groq" else "Requires billing at platform.openai.com"
 
     api_key = st.text_input(key_label, type="password", placeholder=key_placeholder, help=key_help)
+    if not api_key and demo_key(provider):
+        api_key = demo_key(provider)
+        st.success("Demo key is connected: you can leave this field empty.")
 
     if provider == "groq":
         st.markdown("👉 Get free key at [console.groq.com](https://console.groq.com)")
@@ -119,13 +131,19 @@ uploaded = st.file_uploader(
     help="Must include columns listed in the sidebar",
 )
 
-if not uploaded:
-    st.info("👆 Upload a CSV to get started. Download the sample file from the sidebar to try it out.")
+if st.button("▶️ Try with sample data (100 users)"):
+    st.session_state["use_sample"] = True
+
+if uploaded:
+    df_raw = pd.read_csv(uploaded)
+elif st.session_state.get("use_sample") and os.path.exists(sample_path):
+    df_raw = pd.read_csv(sample_path)
+else:
+    st.info("👆 Upload a CSV or click «Try with sample data» to get started.")
     st.stop()
 
 # ── LOAD & VALIDATE ────────────────────────────────────────────────────────────
 
-df_raw = pd.read_csv(uploaded)
 required = {
     "user_id", "subscription_months", "plan", "platform",
     "days_since_last_session", "sessions_last_30d", "sessions_prev_30d",
@@ -178,6 +196,9 @@ tier_tag = {
     "Low":      '<span class="tier-low">Low</span>',
 }
 
+# Expander titles are plain text, so the tier is shown with an icon instead of HTML.
+TIER_ICON = {"Critical": "🔴", "High": "🟠", "Medium": "🔵", "Low": "🟢"}
+
 filter_tier = st.multiselect(
     "Filter by risk tier",
     options=["Critical", "High", "Medium", "Low"],
@@ -205,7 +226,7 @@ if not api_key:
     st.stop()
 
 run_btn = st.button(
-    f"🚀 Generate Strategies for {critical + high} At-Risk Users",
+    f"🚀 Generate Strategies for the Top {min(AI_LIMIT, critical + high)} At-Risk Users",
     type="primary",
     use_container_width=True,
     disabled=(critical + high == 0),
@@ -218,8 +239,8 @@ if critical + high == 0:
 if not run_btn:
     st.stop()
 
-model_name = "Llama 3.3-70B (Groq)" if provider == "groq" else "GPT-4o"
-with st.spinner(f"Analyzing {critical + high} at-risk users with {model_name}…"):
+model_name = "GPT-OSS 120B (Groq)" if provider == "groq" else "GPT-4o"
+with st.spinner(f"Analyzing the top {min(AI_LIMIT, critical + high)} at-risk users with {model_name}…"):
     try:
         strategies = analyze_at_risk_users(df_scored, api_key, provider)
     except Exception as e:
@@ -230,7 +251,7 @@ strat_map = {s["user_id"]: s for s in strategies}
 
 # ── STRATEGY CARDS ─────────────────────────────────────────────────────────────
 
-at_risk_df = df_scored[df_scored["risk_tier"].isin(["Critical", "High"])]
+at_risk_df = df_scored[df_scored["risk_tier"].isin(["Critical", "High"])].head(AI_LIMIT)
 
 for i, (_, row) in enumerate(at_risk_df.iterrows(), 1):
     uid = row["user_id"]
@@ -239,7 +260,7 @@ for i, (_, row) in enumerate(at_risk_df.iterrows(), 1):
     signals = row["top_signals"]
 
     with st.expander(
-        f"{tier_tag[tier]} {uid} · Score {int(row['churn_score'])} · {row['top_genre']} · {row['plan'].title()}",
+        f"{TIER_ICON.get(tier, '')} {tier} · {uid} · Score {int(row['churn_score'])} · {row['top_genre']} · {row['plan'].title()}",
         expanded=(i <= 3),
     ):
         col1, col2 = st.columns([2, 1])
