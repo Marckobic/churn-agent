@@ -16,7 +16,7 @@ from openai import OpenAI
 PROVIDERS = {
     "groq": {
         "base_url": "https://api.groq.com/openai/v1",
-        "model": "llama-3.3-70b-versatile",
+        "model": "openai/gpt-oss-120b",
         "env_key": "GROQ_API_KEY",
     },
     "openai": {
@@ -25,6 +25,17 @@ PROVIDERS = {
         "env_key": "OPENAI_API_KEY",
     },
 }
+
+# Users sent to the LLM per run: the riskiest first, sized for the free Groq tier.
+AI_LIMIT = 12
+
+
+# Groq retired llama-3.3-70b-versatile on 2026-08-16; gpt-oss-120b is its replacement.
+# The free Groq tier allows 8K tokens per minute, so reasoning is kept short.
+def _extra(provider: str) -> dict:
+    if provider == "groq":
+        return {"extra_body": {"reasoning_effort": "low", "max_completion_tokens": 4000}}
+    return {}
 
 # ── PROMPTS ────────────────────────────────────────────────────────────────────
 
@@ -56,7 +67,7 @@ Users:
 
 Rules:
 - hypothesis must reference their specific signals, not generic text
-- action must be a concrete product or marketing action (e.g. "surface a new {genre} playlist", "offer 1-month discount", "send Wrapped preview")
+- action must be a concrete product or marketing action (e.g. "surface a new {{genre}} playlist", "offer 1-month discount", "send Wrapped preview")
 - message must feel personal — reference their top genre or listening behavior
 - channel: pick the most appropriate one based on recency and engagement level
 """
@@ -151,7 +162,7 @@ def build_client(api_key: str, provider: str = "groq") -> tuple:
 
 def analyze_at_risk_users(df: pd.DataFrame, api_key: str, provider: str = "groq") -> list[dict]:
     """Send Critical + High users to LLM for personalized strategies."""
-    at_risk = df[df["risk_tier"].isin(["Critical", "High"])].head(20)
+    at_risk = df[df["risk_tier"].isin(["Critical", "High"])].head(AI_LIMIT)
 
     if at_risk.empty:
         return []
@@ -180,14 +191,15 @@ def analyze_at_risk_users(df: pd.DataFrame, api_key: str, provider: str = "groq"
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": USER_PROMPT.format(
                 n=len(users_payload),
-                users_json=json.dumps(users_payload, indent=2),
+                users_json=json.dumps(users_payload),
             )},
         ],
         temperature=0.3,
         response_format={"type": "json_object"},
+        **_extra(provider),
     )
 
-    result = json.loads(response.choices[0].message.content)
+    result = json.loads(response.choices[0].message.content or "{}")
     return result.get("strategies", [])
 
 
